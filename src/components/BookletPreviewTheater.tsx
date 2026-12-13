@@ -163,18 +163,23 @@ export const BookletPreviewTheater: React.FC<BookletPreviewTheaterProps> = ({
   }, [imposition.sheets, totalLeaves, originalCount, paddedCount]);
 
   // Reset spread & cache when switching documents or crop parameters
-  useEffect(() => {
-    setSpreadIndex(0);
-    setZoomLevel(100);
-    setThumbnails({});
-    setCropBoxes({});
-  }, [
+  const docResetKey = [
     imposition.metadata.filename,
     paddedCount,
     imposition.options.autoCropWhiteMargins,
     imposition.options.cropPaddingMm,
     imposition.options.cropThreshold,
-  ]);
+  ].join('|');
+  const lastDocResetKeyRef = useRef(docResetKey);
+
+  useEffect(() => {
+    if (lastDocResetKeyRef.current === docResetKey) return;
+    lastDocResetKeyRef.current = docResetKey;
+    setSpreadIndex(0);
+    setZoomLevel(100);
+    setThumbnails({});
+    setCropBoxes({});
+  }, [docResetKey]);
 
   // Adaptive high-DPI render width for crisp full-screen reading
   const targetThumbWidth = zoomLevel > 125 ? 1400 : 1000;

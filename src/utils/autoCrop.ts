@@ -1,7 +1,20 @@
 import { PageCropBox } from '../types/booklet';
 
-// In-memory cache for detected crop boxes: key is `${docFingerprint}_${pageNumber}_${paddingMm}`
+// Bounded LRU cache for detected crop boxes: key is `${docFingerprint}_${pageNumber}_${paddingMm}_${threshold}`
+const MAX_CROP_CACHE_ENTRIES = 300;
 const cropCache = new Map<string, PageCropBox>();
+
+function setCropCacheEntry(key: string, value: PageCropBox): void {
+  if (cropCache.has(key)) {
+    cropCache.delete(key);
+  } else if (cropCache.size >= MAX_CROP_CACHE_ENTRIES) {
+    const oldestKey = cropCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      cropCache.delete(oldestKey);
+    }
+  }
+  cropCache.set(key, value);
+}
 
 /**
  * Detects the bounding box of actual visible content on a PDF page by analyzing pixel luminance.
@@ -16,7 +29,10 @@ export async function detectPageCropBox(
 ): Promise<PageCropBox> {
   const cacheKey = `${docId}_${pageNumber}_${paddingMm}_${threshold}`;
   if (cropCache.has(cacheKey)) {
-    return cropCache.get(cacheKey)!;
+    const cached = cropCache.get(cacheKey)!;
+    cropCache.delete(cacheKey);
+    cropCache.set(cacheKey, cached);
+    return cached;
   }
 
   // Use scale 1.0 (72 DPI) for fast and accurate pixel analysis
@@ -104,7 +120,7 @@ export async function detectPageCropBox(
         originalHeight: viewport.height,
         hasCropped: false,
       };
-      cropCache.set(cacheKey, result);
+      setCropCacheEntry(cacheKey, result);
       return result;
     }
 
@@ -134,7 +150,7 @@ export async function detectPageCropBox(
         originalHeight: viewport.height,
         hasCropped: false,
       };
-      cropCache.set(cacheKey, result);
+      setCropCacheEntry(cacheKey, result);
       return result;
     }
 
@@ -154,7 +170,7 @@ export async function detectPageCropBox(
       hasCropped: true,
     };
 
-    cropCache.set(cacheKey, result);
+    setCropCacheEntry(cacheKey, result);
     return result;
   } catch (err) {
     console.error(`Error detecting crop box for page ${pageNumber}:`, err);

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { Printer, ArrowRight } from 'lucide-react';
 import { Navbar, AppWorkspaceMode } from './components/Navbar';
 import { UploadZone } from './components/UploadZone';
@@ -44,11 +44,22 @@ const DEFAULT_OPTIONS: BookletOptions = {
   sourceDimensionPreset: 'auto',
   customSourceWidthMm: 148,
   customSourceHeightMm: 210,
-  compressionLevel: 'balanced',
+  compressionLevel: 'standard',
   autoCropWhiteMargins: false,
   cropPaddingMm: 3,
   cropThreshold: 245,
 };
+
+function destroyItemPdfDoc(item?: BatchItem | null): void {
+  try {
+    const pdfDoc = item?.loadedDoc?.pdfDocument;
+    if (pdfDoc && typeof pdfDoc.destroy === 'function') {
+      void Promise.resolve(pdfDoc.destroy()).catch(() => {});
+    }
+  } catch {
+    // Ignore cleanup errors on already-destroyed PDF proxies
+  }
+}
 
 export default function App() {
   const [batchItems, setBatchItems] = useState<BatchItem[]>([]);
@@ -69,6 +80,16 @@ export default function App() {
 
   const foldingGuideRef = useRef<HTMLDivElement>(null);
   const faqRef = useRef<HTMLDivElement>(null);
+  const batchItemsRef = useRef<BatchItem[]>(batchItems);
+  batchItemsRef.current = batchItems;
+
+  useEffect(() => {
+    return () => {
+      batchItemsRef.current.forEach((item) => {
+        destroyItemPdfDoc(item);
+      });
+    };
+  }, []);
 
   // Active batch item
   const activeItem = batchItems.find((it) => it.id === activeItemId) || batchItems[0] || null;
@@ -179,6 +200,7 @@ export default function App() {
       setLoadingMessage('Menyiapkan contoh dokumen A5 (8 Halaman)...');
 
       const sampleBuffer = await createSampleA5Pdf();
+      const sampleByteLength = sampleBuffer.byteLength;
       const filename = `Contoh-Booklet-A5-${batchItems.length + 1}.pdf`;
       const loadedDoc = await loadPdfFromArrayBuffer(sampleBuffer, filename);
       const imposition = calculateImposition(
@@ -191,7 +213,7 @@ export default function App() {
         id: `sample-${Date.now()}`,
         file: null,
         filename,
-        fileSizeBytes: sampleBuffer.byteLength,
+        fileSizeBytes: loadedDoc.metadata.fileSizeBytes || sampleByteLength,
         status: 'ready',
         errorMessage: null,
         progress: 100,
@@ -244,6 +266,8 @@ export default function App() {
 
   const handleRemoveItem = (id: string) => {
     setBatchItems((prev) => {
+      const target = prev.find((it) => it.id === id);
+      destroyItemPdfDoc(target);
       const filtered = prev.filter((it) => it.id !== id);
       if (activeItemId === id && filtered.length > 0) {
         setActiveItemId(filtered[0].id);
@@ -255,7 +279,11 @@ export default function App() {
   };
 
   const handleClearAll = () => {
+    batchItemsRef.current.forEach((item) => {
+      destroyItemPdfDoc(item);
+    });
     clearThumbnailCache();
+    clearCropCache();
     setBatchItems([]);
     setActiveItemId('');
   };

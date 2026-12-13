@@ -11,8 +11,21 @@ export interface LoadedPdfDoc {
   arrayBuffer: ArrayBuffer;
 }
 
-// Memory cache for rendered thumbnail data URLs: key is `docId_pageNumber_scale_cropped`
+// Bounded LRU memory cache for rendered thumbnail data URLs: key is `docId_pageNumber_scale_cropped`
+const MAX_THUMBNAIL_CACHE_ENTRIES = 120;
 const thumbnailCache = new Map<string, string>();
+
+function setThumbnailCacheEntry(key: string, value: string): void {
+  if (thumbnailCache.has(key)) {
+    thumbnailCache.delete(key);
+  } else if (thumbnailCache.size >= MAX_THUMBNAIL_CACHE_ENTRIES) {
+    const oldestKey = thumbnailCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      thumbnailCache.delete(oldestKey);
+    }
+  }
+  thumbnailCache.set(key, value);
+}
 
 const getPdfjsAssetBase = (): string => {
   const base = (import.meta.env.BASE_URL || '/').trim();
@@ -95,11 +108,13 @@ export async function loadPdfFromArrayBuffer(
   arrayBuffer: ArrayBuffer,
   filename: string
 ): Promise<LoadedPdfDoc> {
+  const originalByteLength = arrayBuffer.byteLength;
   const bufferCopy = arrayBuffer.slice(0);
+  const workerCopy = arrayBuffer.slice(0);
   const assetBase = getPdfjsAssetBase();
 
   const loadingTask = pdfjsLib.getDocument({
-    data: new Uint8Array(arrayBuffer),
+    data: new Uint8Array(workerCopy),
     cMapUrl: `${assetBase}pdfjs/cmaps/`,
     cMapPacked: true,
     standardFontDataUrl: `${assetBase}pdfjs/standard_fonts/`,
@@ -127,7 +142,7 @@ export async function loadPdfFromArrayBuffer(
 
   const metadata: DocumentMetadata = {
     filename,
-    fileSizeBytes: arrayBuffer.byteLength,
+    fileSizeBytes: originalByteLength,
     originalPageCount: numPages,
     paddedPageCount,
     blankPagesAdded,
@@ -159,7 +174,11 @@ export async function renderPageThumbnail(
   const isCropped = cropBox && cropBox.hasCropped;
   const cacheKey = `${pdfDocument.fingerprints?.[0] || 'doc'}_${pageNumber}_${targetWidth}_${isCropped ? `${cropBox.x}_${cropBox.y}_${cropBox.width}` : 'full'}`;
   if (thumbnailCache.has(cacheKey)) {
-    return thumbnailCache.get(cacheKey)!;
+    const cached = thumbnailCache.get(cacheKey)!;
+    // Refresh LRU order
+    thumbnailCache.delete(cacheKey);
+    thumbnailCache.set(cacheKey, cached);
+    return cached;
   }
 
   try {
@@ -203,13 +222,13 @@ export async function renderPageThumbnail(
       if (cropCtx) {
         cropCtx.drawImage(canvas, px, py, pw, ph, 0, 0, croppedCanvas.width, croppedCanvas.height);
         const dataUrl = croppedCanvas.toDataURL('image/jpeg', 0.88);
-        thumbnailCache.set(cacheKey, dataUrl);
+        setThumbnailCacheEntry(cacheKey, dataUrl);
         return dataUrl;
       }
     }
 
     const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
-    thumbnailCache.set(cacheKey, dataUrl);
+    setThumbnailCacheEntry(cacheKey, dataUrl);
     return dataUrl;
   } catch (err) {
     console.error(`Error rendering page ${pageNumber}:`, err);

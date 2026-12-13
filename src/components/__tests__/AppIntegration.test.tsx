@@ -80,7 +80,7 @@ describe('App Integration Flow', () => {
     expect(screen.getByTestId('flipbook-3d-viewer')).toBeTruthy();
 
     fireEvent.click(screen.getByTestId('btn-3d-studio'));
-    expect(screen.getByTestId('interactive-3d-viewer')).toBeTruthy();
+    expect(await screen.findByTestId('interactive-3d-viewer')).toBeTruthy();
   });
 
   it('switches into full-screen Preview-Only Mode via top bar switcher and Layar Penuh button', async () => {
@@ -103,6 +103,7 @@ describe('App Integration Flow', () => {
 
     await waitFor(() => {
       expect(screen.getByTestId('booklet-preview-theater')).toBeTruthy();
+      expect(screen.getByAltText('Halaman 1')).toBeTruthy();
     });
 
     // Exit back to Mode Cetak via Escape key
@@ -111,6 +112,9 @@ describe('App Integration Flow', () => {
 
     // Re-enter full-screen preview via SheetViewer's Layar Penuh button
     fireEvent.click(screen.getByTestId('open-fullscreen-preview-btn'));
-    expect(screen.getByTestId('booklet-preview-theater')).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.getByTestId('booklet-preview-theater')).toBeTruthy();
+      expect(screen.getByAltText('Halaman 1')).toBeTruthy();
+    });
   });
 });

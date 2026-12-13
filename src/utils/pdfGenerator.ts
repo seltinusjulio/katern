@@ -14,6 +14,58 @@ import {
 export const A4_WIDTH_PT = 841.89;
 export const A4_HEIGHT_PT = 595.28;
 export const A4_HALF_WIDTH_PT = A4_WIDTH_PT / 2; // 420.945 pt (Exact A5 width)
+const MM_TO_PT = 72 / 25.4;
+
+const getPdfjsAssetBase = (): string => {
+  const base = (import.meta.env?.BASE_URL || '/').trim();
+  return base.endsWith('/') ? base : `${base}/`;
+};
+
+/**
+ * Resolves the effective physical source page dimensions in PostScript points
+ * taking the user's selected sourceDimensionPreset (or custom mm) and any
+ * auto-crop fraction into account.
+ */
+export function resolveTargetSourceSizePt(
+  options: ImpositionResult['options'],
+  actualWidthPt: number,
+  actualHeightPt: number,
+  cropRatioX: number = 1,
+  cropRatioY: number = 1
+): { widthPt: number; heightPt: number } {
+  const safeActualW = Math.max(1, actualWidthPt);
+  const safeActualH = Math.max(1, actualHeightPt);
+  const preset = options.sourceDimensionPreset || 'auto';
+
+  if (preset === 'auto') {
+    return { widthPt: safeActualW, heightPt: safeActualH };
+  }
+
+  let baseWidthMm = 148;
+  let baseHeightMm = 210;
+
+  if (preset === 'a5') {
+    baseWidthMm = 148;
+    baseHeightMm = 210;
+  } else if (preset === 'half-letter') {
+    baseWidthMm = 139.7;
+    baseHeightMm = 215.9;
+  } else if (preset === 'a4') {
+    baseWidthMm = 210;
+    baseHeightMm = 297;
+  } else if (preset === 'letter') {
+    baseWidthMm = 215.9;
+    baseHeightMm = 279.4;
+  } else if (preset === 'custom') {
+    baseWidthMm = Math.max(10, options.customSourceWidthMm || 148);
+    baseHeightMm = Math.max(10, options.customSourceHeightMm || 210);
+  }
+
+  return {
+    widthPt: Math.max(1, baseWidthMm * MM_TO_PT * cropRatioX),
+    heightPt: Math.max(1, baseHeightMm * MM_TO_PT * cropRatioY),
+  };
+}
 
 export interface GeneratePdfOptions {
   mode?: 'all' | 'odd-only' | 'even-only';
@@ -24,6 +76,8 @@ export interface GeneratePdfOptions {
 
 /**
  * Renders a PDF page to optimized JPEG bytes using an offscreen canvas with optional crop box.
+ * Returned `width` and `height` are always in unscaled PDF points (72 DPI) so sizing math
+ * matches vector embedding consistently.
  */
 async function renderPageToOptimizedJpg(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -32,13 +86,20 @@ async function renderPageToOptimizedJpg(
   scale: number,
   quality: number,
   cropBox?: PageCropBox | null
-): Promise<{ bytes: Uint8Array; width: number; height: number }> {
+): Promise<{
+  bytes: Uint8Array;
+  width: number;
+  height: number;
+  cropRatioX: number;
+  cropRatioY: number;
+}> {
   const page = await pdfjsDoc.getPage(pageNumber);
+  const unscaledViewport = page.getViewport({ scale: 1 });
   const viewport = page.getViewport({ scale });
 
   const canvas = document.createElement('canvas');
-  canvas.width = Math.floor(viewport.width);
-  canvas.height = Math.floor(viewport.height);
+  canvas.width = Math.max(1, Math.floor(viewport.width));
+  canvas.height = Math.max(1, Math.floor(viewport.height));
 
   const ctx = canvas.getContext('2d', { alpha: false });
   if (!ctx) throw new Error('Cannot get 2d canvas context');
@@ -54,8 +115,10 @@ async function renderPageToOptimizedJpg(
   }).promise;
 
   let finalCanvas = canvas;
-  let finalWidth = viewport.width;
-  let finalHeight = viewport.height;
+  let finalWidthPt = unscaledViewport.width || viewport.width / scale;
+  let finalHeightPt = unscaledViewport.height || viewport.height / scale;
+  let cropRatioX = 1;
+  let cropRatioY = 1;
 
   if (cropBox && cropBox.hasCropped) {
     const px = (cropBox.x / cropBox.originalWidth) * canvas.width;
@@ -74,8 +137,10 @@ async function renderPageToOptimizedJpg(
       cropCtx.fillRect(0, 0, croppedCanvas.width, croppedCanvas.height);
       cropCtx.drawImage(canvas, px, py, pw, ph, 0, 0, croppedCanvas.width, croppedCanvas.height);
       finalCanvas = croppedCanvas;
-      finalWidth = cropBox.width;
-      finalHeight = cropBox.height;
+      finalWidthPt = cropBox.width;
+      finalHeightPt = cropBox.height;
+      cropRatioX = cropBox.originalWidth > 0 ? cropBox.width / cropBox.originalWidth : 1;
+      cropRatioY = cropBox.originalHeight > 0 ? cropBox.height / cropBox.originalHeight : 1;
     }
   }
 
@@ -88,14 +153,17 @@ async function renderPageToOptimizedJpg(
 
   return {
     bytes: new Uint8Array(buffer),
-    width: finalWidth,
-    height: finalHeight,
+    width: finalWidthPt,
+    height: finalHeightPt,
+    cropRatioX,
+    cropRatioY,
   };
 }
 
 /**
  * Builds the imposed A4 Landscape PDF using pdf-lib with custom margins, gutter,
- * scale options, auto-crop of white margins, and image optimization compression techniques.
+ * source dimension presets, scale options, auto-crop of white margins, and image
+ * optimization compression techniques.
  */
 export async function generateBookletPdf(
   sourcePdfBytes: Uint8Array | ArrayBuffer,
@@ -109,8 +177,8 @@ export async function generateBookletPdf(
   const outerMarginMm = imposition.options.outerMarginMm ?? imposition.options.marginMm ?? 3;
   const gutterMarginMm = imposition.options.gutterMarginMm ?? 2;
 
-  const outerMarginPt = (outerMarginMm * 72) / 25.4;
-  const gutterMarginPt = (gutterMarginMm * 72) / 25.4;
+  const outerMarginPt = outerMarginMm * MM_TO_PT;
+  const gutterMarginPt = gutterMarginMm * MM_TO_PT;
 
   // Available slot dimensions taking outer margin and spine gutter into account
   const slotWidth = Math.max(10, A4_HALF_WIDTH_PT - outerMarginPt - gutterMarginPt);
@@ -122,19 +190,28 @@ export async function generateBookletPdf(
   // Ensure pdfjsDoc is available if image optimization or auto-crop is requested
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let pdfjsDoc = exportOptions.pdfjsDoc;
+  let ownsPdfjsDoc = false;
   if (!pdfjsDoc && (compressionLevel === 'balanced' || compressionLevel === 'compact' || autoCropEnabled)) {
     try {
       const copyBytes =
         sourcePdfBytes instanceof Uint8Array
           ? sourcePdfBytes.slice()
           : new Uint8Array(sourcePdfBytes).slice();
-      const task = pdfjsLib.getDocument({ data: copyBytes });
+      const assetBase = getPdfjsAssetBase();
+      const task = pdfjsLib.getDocument({
+        data: copyBytes,
+        cMapUrl: `${assetBase}pdfjs/cmaps/`,
+        cMapPacked: true,
+        standardFontDataUrl: `${assetBase}pdfjs/standard_fonts/`,
+      });
       pdfjsDoc = await task.promise;
+      ownsPdfjsDoc = true;
     } catch (e) {
       console.warn('Could not load pdfjsDoc for optimization/autocrop:', e);
     }
   }
 
+  try {
   const shouldOptimizeImages =
     (compressionLevel === 'balanced' || compressionLevel === 'compact') && Boolean(pdfjsDoc);
 
@@ -147,6 +224,41 @@ export async function generateBookletPdf(
   // Cache embedded elements per page
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const embeddedElementsMap = new Map<number, any>();
+
+  const embedVectorPage = async (pageNumber: number, cropBox: PageCropBox | null) => {
+    const srcPage = srcDoc.getPage(pageNumber - 1);
+    let embedded: PDFEmbeddedPage;
+    let width = srcPage.getWidth();
+    let height = srcPage.getHeight();
+    let cropRatioX = 1;
+    let cropRatioY = 1;
+
+    if (cropBox && cropBox.hasCropped) {
+      embedded = await outDoc.embedPage(srcPage, {
+        left: cropBox.x,
+        bottom: cropBox.y,
+        right: cropBox.x + cropBox.width,
+        top: cropBox.y + cropBox.height,
+      });
+      width = cropBox.width;
+      height = cropBox.height;
+      cropRatioX = cropBox.originalWidth > 0 ? cropBox.width / cropBox.originalWidth : 1;
+      cropRatioY = cropBox.originalHeight > 0 ? cropBox.height / cropBox.originalHeight : 1;
+    } else {
+      embedded = await outDoc.embedPage(srcPage);
+      width = embedded.width;
+      height = embedded.height;
+    }
+
+    return {
+      type: 'page',
+      drawable: embedded,
+      width,
+      height,
+      cropRatioX,
+      cropRatioY,
+    };
+  };
 
   const getPageDrawable = async (pageNumber: number) => {
     if (!embeddedElementsMap.has(pageNumber)) {
@@ -174,7 +286,7 @@ export async function generateBookletPdf(
           if (exportOptions.onProgress) {
             exportOptions.onProgress(`Mengompresi gambar halaman ${pageNumber}...`);
           }
-          const { bytes, width, height } = await renderPageToOptimizedJpg(
+          const { bytes, width, height, cropRatioX, cropRatioY } = await renderPageToOptimizedJpg(
             pdfjsDoc,
             pageNumber,
             renderScale,
@@ -187,64 +299,15 @@ export async function generateBookletPdf(
             drawable: embeddedJpg,
             width,
             height,
+            cropRatioX,
+            cropRatioY,
           });
         } catch (err) {
           console.warn('Image optimization fallback to vector embed:', err);
-          // Fallback to standard vector embedding if rasterization fails
-          const srcPage = srcDoc.getPage(pageNumber - 1);
-          let embedded: PDFEmbeddedPage;
-          let width = srcPage.getWidth();
-          let height = srcPage.getHeight();
-
-          if (cropBox && cropBox.hasCropped) {
-            embedded = await outDoc.embedPage(srcPage, {
-              left: cropBox.x,
-              bottom: cropBox.y,
-              right: cropBox.x + cropBox.width,
-              top: cropBox.y + cropBox.height,
-            });
-            width = cropBox.width;
-            height = cropBox.height;
-          } else {
-            embedded = await outDoc.embedPage(srcPage);
-            width = embedded.width;
-            height = embedded.height;
-          }
-
-          embeddedElementsMap.set(pageNumber, {
-            type: 'page',
-            drawable: embedded,
-            width,
-            height,
-          });
+          embeddedElementsMap.set(pageNumber, await embedVectorPage(pageNumber, cropBox));
         }
       } else {
-        const srcPage = srcDoc.getPage(pageNumber - 1);
-        let embedded: PDFEmbeddedPage;
-        let width = srcPage.getWidth();
-        let height = srcPage.getHeight();
-
-        if (cropBox && cropBox.hasCropped) {
-          embedded = await outDoc.embedPage(srcPage, {
-            left: cropBox.x,
-            bottom: cropBox.y,
-            right: cropBox.x + cropBox.width,
-            top: cropBox.y + cropBox.height,
-          });
-          width = cropBox.width;
-          height = cropBox.height;
-        } else {
-          embedded = await outDoc.embedPage(srcPage);
-          width = embedded.width;
-          height = embedded.height;
-        }
-
-        embeddedElementsMap.set(pageNumber, {
-          type: 'page',
-          drawable: embedded,
-          width,
-          height,
-        });
+        embeddedElementsMap.set(pageNumber, await embedVectorPage(pageNumber, cropBox));
       }
     }
     return embeddedElementsMap.get(pageNumber);
@@ -261,19 +324,22 @@ export async function generateBookletPdf(
     }
 
     const item = await getPageDrawable(pageInfo.pageNumber);
-    const srcWidth = item.width;
-    const srcHeight = item.height;
+    const { widthPt: refWidth, heightPt: refHeight } = resolveTargetSourceSizePt(
+      imposition.options,
+      item.width,
+      item.height,
+      item.cropRatioX ?? 1,
+      item.cropRatioY ?? 1
+    );
 
-    // Calculate scale
-    let scale = 1;
-    if (imposition.options.scaleMode === 'actual' && item.type === 'page') {
-      scale = 1;
-    } else {
-      scale = Math.min(slotWidth / srcWidth, slotHeight / srcHeight);
+    // Calculate target drawn dimensions in points for both vector and rasterized pages
+    let scaledWidth = refWidth;
+    let scaledHeight = refHeight;
+    if (imposition.options.scaleMode !== 'actual') {
+      const fitScale = Math.min(slotWidth / refWidth, slotHeight / refHeight);
+      scaledWidth = refWidth * fitScale;
+      scaledHeight = refHeight * fitScale;
     }
-
-    const scaledWidth = srcWidth * scale;
-    const scaledHeight = srcHeight * scale;
 
     const slotOriginX = isRightSlot ? A4_HALF_WIDTH_PT + gutterMarginPt : outerMarginPt;
     const slotOriginY = outerMarginPt;
@@ -302,8 +368,8 @@ export async function generateBookletPdf(
       targetPage.drawPage(item.drawable, {
         x: posX,
         y: posY,
-        xScale: scale,
-        yScale: scale,
+        xScale: scaledWidth / Math.max(1, item.width),
+        yScale: scaledHeight / Math.max(1, item.height),
       });
     }
   };
@@ -418,4 +484,9 @@ export async function generateBookletPdf(
   }
 
   return savedPdfBytes;
+  } finally {
+    if (ownsPdfjsDoc && pdfjsDoc && typeof pdfjsDoc.destroy === 'function') {
+      await Promise.resolve(pdfjsDoc.destroy()).catch(() => {});
+    }
+  }
 }

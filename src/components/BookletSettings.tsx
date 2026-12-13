@@ -191,7 +191,7 @@ export const BookletSettings: React.FC<BookletSettingsProps> = ({
               max="20"
               step="1"
               value={options.outerMarginMm}
-              onChange={(e) => handleOuterMarginChange(parseInt(e.target.value))}
+              onChange={(e) => handleOuterMarginChange(parseInt(e.target.value, 10))}
               className="w-full cursor-pointer"
             />
             <p className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-1.5">
@@ -212,7 +212,7 @@ export const BookletSettings: React.FC<BookletSettingsProps> = ({
               max="15"
               step="1"
               value={options.gutterMarginMm}
-              onChange={(e) => handleGutterMarginChange(parseInt(e.target.value))}
+              onChange={(e) => handleGutterMarginChange(parseInt(e.target.value, 10))}
               className="w-full cursor-pointer"
             />
             <p className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-1.5">
@@ -363,9 +363,9 @@ export const BookletSettings: React.FC<BookletSettingsProps> = ({
           </div>
           <div className="grid grid-cols-2 gap-1.5">
             {[
-              { id: 'balanced', label: 'Seimbang', desc: '~200 DPI, tajam dicetak' },
+              { id: 'standard', label: 'Lossless Vektor', desc: 'Teks tajam, disarankan' },
+              { id: 'balanced', label: 'Seimbang', desc: '~200 DPI, hemat 50–70%' },
               { id: 'compact', label: 'Sangat Ringan', desc: '~150 DPI, ukuran kecil' },
-              { id: 'standard', label: 'Lossless', desc: 'Kompresi objek stream' },
               { id: 'none', label: 'Tanpa Kompresi', desc: 'Ukuran asli sumber' },
             ].map((lvl) => {
               const isSelected = options.compressionLevel === lvl.id;
@@ -443,7 +443,7 @@ export const BookletSettings: React.FC<BookletSettingsProps> = ({
                   onChange={(e) =>
                     onChangeOptions({
                       ...options,
-                      cropPaddingMm: parseInt(e.target.value) || 0,
+                      cropPaddingMm: parseInt(e.target.value, 10) || 0,
                     })
                   }
                   className="w-full cursor-pointer"

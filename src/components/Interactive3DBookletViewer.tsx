@@ -217,15 +217,20 @@ export const Interactive3DBookletViewer: React.FC<Interactive3DBookletViewerProp
     return () => observer.disconnect();
   }, []);
 
-  // Reset spread when document sheet count changes
+  // Reset spread when document or leaf count changes
+  const spreadResetKey = `${imposition.metadata.filename}:${totalLeaves}`;
+  const lastSpreadResetKeyRef = useRef(spreadResetKey);
   useEffect(() => {
+    if (lastSpreadResetKeyRef.current === spreadResetKey) return;
+    lastSpreadResetKeyRef.current = spreadResetKey;
     setFlippedCount(0);
     setFoldProgress(100);
     setIsPlayingFold(false);
     setExploded(false);
-  }, [imposition.metadata.filename, totalLeaves]);
+  }, [spreadResetKey]);
 
   // Initialize Three.js WebGL scene once per booklet structure (sheetCount / filename)
+  const sceneInitKey = `${imposition.metadata.filename}:${remountSeed}`;
   useEffect(() => {
     if (!webglSupported) return;
     const mountEl = canvasMountRef.current;
@@ -246,6 +251,7 @@ export const Interactive3DBookletViewer: React.FC<Interactive3DBookletViewerProp
       return;
     }
 
+    renderer.domElement.dataset.sceneKey = sceneInitKey;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.08;
@@ -857,7 +863,7 @@ export const Interactive3DBookletViewer: React.FC<Interactive3DBookletViewerProp
     };
   }, [
     webglSupported,
-    imposition.metadata.filename,
+    sceneInitKey,
     imposition.options.outerMarginMm,
     imposition.options.gutterMarginMm,
     imposition.options.showFoldLine,
@@ -865,15 +871,11 @@ export const Interactive3DBookletViewer: React.FC<Interactive3DBookletViewerProp
     leavesMeta,
     totalLeaves,
     sheetCount,
-    remountSeed,
   ]);
 
   // Lazily render PDF pages as high-res textures onto the 3D booklet leaves
   const loadedPagesRef = useRef<Set<number>>(new Set());
-
-  useEffect(() => {
-    loadedPagesRef.current.clear();
-  }, [
+  const textureResetKey = [
     imposition.metadata.filename,
     imposition.options.outerMarginMm,
     imposition.options.gutterMarginMm,
@@ -882,7 +884,14 @@ export const Interactive3DBookletViewer: React.FC<Interactive3DBookletViewerProp
     imposition.options.autoCropWhiteMargins,
     imposition.options.cropPaddingMm,
     imposition.options.cropThreshold,
-  ]);
+  ].join('|');
+  const lastTextureResetKeyRef = useRef(textureResetKey);
+
+  useEffect(() => {
+    if (lastTextureResetKeyRef.current === textureResetKey) return;
+    lastTextureResetKeyRef.current = textureResetKey;
+    loadedPagesRef.current.clear();
+  }, [textureResetKey]);
 
   useEffect(() => {
     if (!pdfDocument || !webglSupported) return;

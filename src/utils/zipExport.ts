@@ -1,4 +1,3 @@
-import JSZip from 'jszip';
 import { BatchItem } from '../types/booklet';
 import { generateBookletPdf } from './pdfGenerator';
 import { saveBinaryFile } from './fileSave';
@@ -11,21 +10,40 @@ export interface ZipExportProgress {
 }
 
 /**
+ * Produces a collision-free ZIP entry filename (case-insensitive) for a batch item.
+ */
+export function buildUniqueZipEntryName(filename: string, usedLowerNames: Set<string>): string {
+  const cleanBaseName = filename.replace(/\.pdf$/i, '').trim() || 'Dokumen';
+  let candidate = `Booklet_${cleanBaseName}_A4-Lanskap.pdf`;
+  let suffix = 2;
+
+  while (usedLowerNames.has(candidate.toLowerCase())) {
+    candidate = `Booklet_${cleanBaseName}_(${suffix})_A4-Lanskap.pdf`;
+    suffix++;
+  }
+
+  usedLowerNames.add(candidate.toLowerCase());
+  return candidate;
+}
+
+/**
  * Compiles all batch items into a single ZIP archive for one-click download or native desktop save.
  */
 export async function exportBatchAsZip(
   items: BatchItem[],
   onProgress?: (progress: ZipExportProgress) => void
 ): Promise<boolean> {
-  const zip = new JSZip();
-
-  // Create a folder inside zip
-  const folder = zip.folder('Booklet_A4_Siap_Cetak') || zip;
-
   const validItems = items.filter((item) => item.loadedDoc && item.imposition);
   if (validItems.length === 0) {
     throw new Error('Tidak ada berkas yang siap untuk diunduh.');
   }
+
+  const { default: JSZip } = await import('jszip');
+  const zip = new JSZip();
+
+  // Create a folder inside zip
+  const folder = zip.folder('Booklet_A4_Siap_Cetak') || zip;
+  const usedEntryNames = new Set<string>();
 
   for (let i = 0; i < validItems.length; i++) {
     const item = validItems[i];
@@ -61,9 +79,7 @@ export async function exportBatchAsZip(
       item.generatedPdfBytes = pdfBytes;
     }
 
-    const cleanBaseName = item.filename.replace(/\.pdf$/i, '');
-    const entryName = `Booklet_${cleanBaseName}_A4-Lanskap.pdf`;
-
+    const entryName = buildUniqueZipEntryName(item.filename, usedEntryNames);
     folder.file(entryName, pdfBytes);
   }
 

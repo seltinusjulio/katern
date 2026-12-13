@@ -324,6 +324,110 @@ describe('pdfGenerator', () => {
 
     drawCircleSpy.mockRestore();
   });
+
+  it('resolves physical source page dimensions accurately for presets, custom mm, and crop ratios', async () => {
+    const { resolveTargetSourceSizePt } = await import('../pdfGenerator');
+
+    expect(
+      resolveTargetSourceSizePt({ ...defaultOptions, sourceDimensionPreset: 'auto' }, 400, 580)
+    ).toEqual({ widthPt: 400, heightPt: 580 });
+
+    const a5 = resolveTargetSourceSizePt({ ...defaultOptions, sourceDimensionPreset: 'a5' }, 500, 700);
+    expect(a5.widthPt).toBeCloseTo((148 * 72) / 25.4, 2);
+    expect(a5.heightPt).toBeCloseTo((210 * 72) / 25.4, 2);
+
+    const custom = resolveTargetSourceSizePt(
+      {
+        ...defaultOptions,
+        sourceDimensionPreset: 'custom',
+        customSourceWidthMm: 100,
+        customSourceHeightMm: 150,
+      },
+      420,
+      595,
+      0.8,
+      0.9
+    );
+    expect(custom.widthPt).toBeCloseTo(((100 * 72) / 25.4) * 0.8, 2);
+    expect(custom.heightPt).toBeCloseTo(((150 * 72) / 25.4) * 0.9, 2);
+  });
+
+  it('applies custom source dimensions and scaleMode actual consistently in both vector and rasterized modes', async () => {
+    const { PDFPage } = await import('pdf-lib');
+    const fourPageBytes = await createValidMultiPagePdf(4);
+
+    // 1. Vector mode with custom 100x150mm + actual scale
+    const drawPageSpy = vi.spyOn(PDFPage.prototype, 'drawPage');
+    const customActualOpts: BookletOptions = {
+      ...defaultOptions,
+      compressionLevel: 'standard',
+      scaleMode: 'actual',
+      sourceDimensionPreset: 'custom',
+      customSourceWidthMm: 100,
+      customSourceHeightMm: 150,
+    };
+    await generateBookletPdf(fourPageBytes, calculateImposition(4, customActualOpts), { mode: 'all' });
+
+    const expectedWidthPt = (100 * 72) / 25.4;
+    const expectedHeightPt = (150 * 72) / 25.4;
+    const firstVectorCall = drawPageSpy.mock.calls[0]?.[1];
+    expect((firstVectorCall?.xScale ?? 0) * 420.95).toBeCloseTo(expectedWidthPt, 1);
+    expect((firstVectorCall?.yScale ?? 0) * 595.28).toBeCloseTo(expectedHeightPt, 1);
+    drawPageSpy.mockRestore();
+
+    // 2. Rasterized balanced mode with actual scale & custom dimensions
+    const minimalJpgBytes = new Uint8Array([
+      0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x01, 0x00, 0x48,
+      0x00, 0x48, 0x00, 0x00, 0xff, 0xdb, 0x00, 0x43, 0x00, 0x08, 0x06, 0x06, 0x07, 0x06, 0x05, 0x08,
+      0x07, 0x07, 0x07, 0x09, 0x09, 0x08, 0x0a, 0x0c, 0x14, 0x0d, 0x0c, 0x0b, 0x0b, 0x0c, 0x19, 0x12,
+      0x13, 0x0f, 0x14, 0x1d, 0x1a, 0x1f, 0x1e, 0x1d, 0x1a, 0x1c, 0x1c, 0x20, 0x24, 0x2e, 0x27, 0x20,
+      0x22, 0x2c, 0x23, 0x1c, 0x1c, 0x28, 0x37, 0x29, 0x2c, 0x30, 0x31, 0x34, 0x34, 0x34, 0x1f, 0x27,
+      0x39, 0x3d, 0x38, 0x32, 0x3c, 0x2e, 0x33, 0x34, 0x32, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x01,
+      0x00, 0x01, 0x01, 0x01, 0x11, 0x00, 0xff, 0xc4, 0x00, 0x1f, 0x00, 0x00, 0x01, 0x05, 0x01, 0x01,
+      0x01, 0x01, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x02, 0x03, 0x04,
+      0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f,
+      0x00, 0xbf, 0x80, 0xff, 0xd9,
+    ]);
+
+    const originalGetContext = HTMLCanvasElement.prototype.getContext;
+    const originalToBlob = HTMLCanvasElement.prototype.toBlob;
+    HTMLCanvasElement.prototype.getContext = vi.fn().mockReturnValue({
+      fillStyle: '#FFFFFF',
+      fillRect: vi.fn(),
+      drawImage: vi.fn(),
+    } as any);
+    HTMLCanvasElement.prototype.toBlob = vi.fn().mockImplementation((cb: (b: Blob | null) => void) => {
+      cb(new Blob([minimalJpgBytes], { type: 'image/jpeg' }));
+    });
+
+    const drawImageSpy = vi.spyOn(PDFPage.prototype, 'drawImage');
+    const mockPdfjsDoc = {
+      getPage: vi.fn().mockResolvedValue({
+        getViewport: vi.fn().mockImplementation(({ scale }: { scale: number }) => ({
+          width: 420.95 * scale,
+          height: 595.28 * scale,
+        })),
+        render: vi.fn().mockReturnValue({ promise: Promise.resolve() }),
+      }),
+    };
+
+    const rasterActualOpts: BookletOptions = {
+      ...customActualOpts,
+      compressionLevel: 'balanced',
+    };
+    await generateBookletPdf(fourPageBytes, calculateImposition(4, rasterActualOpts), {
+      mode: 'all',
+      pdfjsDoc: mockPdfjsDoc,
+    });
+
+    const firstImgCall = drawImageSpy.mock.calls[0]?.[1];
+    expect(firstImgCall?.width).toBeCloseTo(expectedWidthPt, 1);
+    expect(firstImgCall?.height).toBeCloseTo(expectedHeightPt, 1);
+
+    drawImageSpy.mockRestore();
+    HTMLCanvasElement.prototype.getContext = originalGetContext;
+    HTMLCanvasElement.prototype.toBlob = originalToBlob;
+  });
 });
 
 

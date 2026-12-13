@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import * as pdfjsLib from 'pdfjs-dist';
 import {
   RotateCw,
@@ -31,8 +31,13 @@ import {
   shouldRenderCoverStapleDots,
 } from '../utils/coverStapleDots';
 import { Flipbook3DViewer } from './Flipbook3DViewer';
-import { Interactive3DBookletViewer } from './Interactive3DBookletViewer';
 import { ErrorBoundary } from './ErrorBoundary';
+
+const Interactive3DBookletViewer = lazy(() =>
+  import('./Interactive3DBookletViewer').then((module) => ({
+    default: module.Interactive3DBookletViewer,
+  }))
+);
 
 interface SheetViewerProps {
   imposition: ImpositionResult;
@@ -1181,7 +1186,16 @@ export const SheetViewer: React.FC<SheetViewerProps> = ({
             {preview3DMode === 'flipbook' ? (
               <Flipbook3DViewer imposition={imposition} pdfDocument={pdfDocument} />
             ) : (
-              <Interactive3DBookletViewer imposition={imposition} pdfDocument={pdfDocument} />
+              <Suspense
+                fallback={
+                  <div className="h-[460px] flex flex-col items-center justify-center bg-[#ECECE8] dark:bg-[#0E0E0E] text-neutral-600 dark:text-neutral-300 gap-3">
+                    <div className="w-6 h-6 border-2 border-neutral-900 dark:border-white border-t-transparent animate-spin" />
+                    <span className="text-xs font-mono">Memuat Studio 3D WebGL...</span>
+                  </div>
+                }
+              >
+                <Interactive3DBookletViewer imposition={imposition} pdfDocument={pdfDocument} />
+              </Suspense>
             )}
           </ErrorBoundary>
         </div>

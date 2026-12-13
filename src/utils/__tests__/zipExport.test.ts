@@ -163,6 +163,15 @@ describe('exportBatchAsZip', () => {
 
     expect(global.URL.revokeObjectURL).toHaveBeenCalledWith('blob:http://localhost/test-uuid');
   });
+
+  it('deduplicates identical filenames case-insensitively so batch items never overwrite each other in ZIP', async () => {
+    const { buildUniqueZipEntryName } = await import('../zipExport');
+    const used = new Set<string>();
+
+    expect(buildUniqueZipEntryName('Modul.pdf', used)).toBe('Booklet_Modul_A4-Lanskap.pdf');
+    expect(buildUniqueZipEntryName('modul.PDF', used)).toBe('Booklet_modul_(2)_A4-Lanskap.pdf');
+    expect(buildUniqueZipEntryName('Modul.pdf', used)).toBe('Booklet_Modul_(3)_A4-Lanskap.pdf');
+  });
 });
 
 

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import * as pdfjsLib from 'pdfjs-dist';
 import {
   ChevronLeft,
@@ -113,21 +113,25 @@ export const Flipbook3DViewer: React.FC<Flipbook3DViewerProps> = ({
     return list;
   }, [imposition.sheets, totalLeaves, originalCount, paddedCount]);
 
-  // Reset when document changes
-  useEffect(() => {
-    if (!isControlled) {
-      setInternalFlippedCount(0);
-    }
-    setThumbnails({});
-    setCropBoxes({});
-  }, [
-    isControlled,
+  // Reset when document or crop parameters change
+  const docResetKey = [
     imposition.metadata.filename,
     paddedCount,
     imposition.options.autoCropWhiteMargins,
     imposition.options.cropPaddingMm,
     imposition.options.cropThreshold,
-  ]);
+  ].join('|');
+  const lastDocResetKeyRef = useRef(docResetKey);
+
+  useEffect(() => {
+    if (lastDocResetKeyRef.current === docResetKey) return;
+    lastDocResetKeyRef.current = docResetKey;
+    if (!isControlled) {
+      setInternalFlippedCount(0);
+    }
+    setThumbnails({});
+    setCropBoxes({});
+  }, [isControlled, docResetKey]);
 
   // Prefetch visible and neighboring leaves thumbnails
   useEffect(() => {

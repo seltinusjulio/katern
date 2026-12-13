@@ -65,7 +65,7 @@ describe('3D Print Preview Modes', () => {
 
   const createImposition = () => calculateImposition(8, defaultOptions, baseMetadata);
 
-  it('switches to Pratinjau 3D in SheetViewer and toggles between Flipbook 3D and Studio 3D Lengkap', () => {
+  it('switches to Pratinjau 3D in SheetViewer and toggles between Flipbook 3D and Studio 3D Lengkap', async () => {
     render(<SheetViewer imposition={createImposition()} pdfDocument={null} />);
 
     fireEvent.click(screen.getByRole('button', { name: /Pratinjau 3D/i }));
@@ -74,9 +74,9 @@ describe('3D Print Preview Modes', () => {
     // Defaults to lightweight Flipbook 3D
     expect(screen.getByTestId('flipbook-3d-viewer')).toBeTruthy();
 
-    // Switch to full Interactive 3D Studio
+    // Switch to full Interactive 3D Studio (lazy-loaded)
     fireEvent.click(screen.getByTestId('btn-3d-studio'));
-    expect(screen.getByTestId('interactive-3d-viewer')).toBeTruthy();
+    expect(await screen.findByTestId('interactive-3d-viewer')).toBeTruthy();
 
     // Switch back to Flipbook 3D
     fireEvent.click(screen.getByTestId('btn-3d-flipbook'));
