@@ -6,6 +6,11 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/id/1.1.0/) dan pe
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-13
+
+### Diubah
+- Optimize PDF memory cleanup and update booklet compression options (`b1d8fc7` — 2026-12-13)
+
 ## [1.5.0] - 2026-12-10
 
 ### Ditambahkan

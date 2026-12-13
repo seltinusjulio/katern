@@ -1,6 +1,6 @@
 [package]
 name = "katern"
-version = "1.5.0"
+version = "1.5.1"
 description = "Katern - Konverter Booklet PDF A5 ke A4 offline portabel untuk Windows"
 authors = ["Katern"]
 edition = "2021"
